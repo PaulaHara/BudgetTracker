@@ -1,4 +1,6 @@
 # BudgetTracker
-AI Budget Tracker
+An AI-powered personal finance project
 
-AI Budget Tracker is a Python-based personal finance project that turns natural-language expense descriptions into structured transaction records. It uses Gemini to extract details such as amount, category, merchant, and date, stores transactions and budgets in MySQL, and uses ChromaDB embeddings to search past expenses by meaning—not just exact keywords. It also provides tools for checking spending against category budgets.
+BudgetTracker explores how to build Python APIs and AI agents for personal finance. 
+It uses Gemini to turn natural-language expense descriptions into structured transaction details, stores transactions and budgets in MySQL, and uses ChromaDB to find past expenses by meaning rather than exact keywords. 
+It also includes tools for checking spending against category budgets.
