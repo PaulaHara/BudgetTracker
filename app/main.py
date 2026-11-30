@@ -3,7 +3,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from app.agent import extract_expense_from_text, run_budget_agent
 from app.schemas import ChatRequest, ChatResponse, ExtractAndLogRequest
-from app.tools.budget_tools import get_budget_status, log_transaction
+from app.tools.budget_tools import get_budget_status, log_transaction, set_budget_limit
+from pathlib import Path
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
 
@@ -18,9 +21,19 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+print(f"Serving frontend from: {FRONTEND_DIR}")
+if FRONTEND_DIR.is_dir():
+    app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
+
 @app.get("/")
-def root():
-    return {"message": "Agentic AI Budget Tracker API is running", "docs": "/docs"}
+def serve_frontend():
+    index_file = FRONTEND_DIR / "index.html"
+    if index_file.is_file():
+        return FileResponse(index_file)
+    else:
+        raise HTTPException(status_code=404, detail="Frontend index.html not found")
+
 
 @app.get("/health")
 def health_check():
@@ -56,5 +69,13 @@ def agent_chat(payload: ChatRequest):
 def list_budgets(category: str | None = None, month: str | None = None):
     try:
         return get_budget_status(category=category, month=month)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/budgets/limit")
+def budget_limit(category: str, monthly_limit: float):
+    try:
+        return set_budget_limit(category=category, monthly_limit=monthly_limit)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

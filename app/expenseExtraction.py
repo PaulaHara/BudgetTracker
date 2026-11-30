@@ -10,7 +10,7 @@ class ExpenseExtraction:
     category: str  # Groceries, Dining, Transport, Utilities, etc
     merchant: str
     description: str
-    date: str      # YYYY-MM-DD
+    transaction_date: str      # YYYY-MM-DD
 
 client = get_genai_client()
 
@@ -31,9 +31,9 @@ def parse_expense(user_input: str) -> ExpenseExtraction:
                     "category": {"type": "STRING"},
                     "merchant": {"type": "STRING"},
                     "description": {"type": "STRING"},
-                    "date": {"type": "STRING"},
+                    "transaction_date": {"type": "STRING"},
                 },
-                "required": ["amount", "category", "merchant", "description", "date"],
+                "required": ["amount", "category", "merchant", "description", "transaction_date"],
             },
         },
     )
@@ -69,7 +69,7 @@ def save_expense(expense: ExpenseExtraction, embedding: list[float] | None = Non
                 expense.category,
                 expense.merchant,
                 expense.description,
-                expense.date,
+                expense.transaction_date,
                 embedding_json,
             ),
         )

@@ -8,6 +8,7 @@ from app.tools.budget_tools import (
     get_budget_status,
     log_transaction,
     semantic_search_expenses,
+    set_budget_limit,
 )
 
 PRIMARY_MODEL = "gemini-3.5-flash-lite"
@@ -16,6 +17,7 @@ BUDGET_TOOLS = [
     log_transaction,
     get_budget_status,
     semantic_search_expenses,
+    set_budget_limit,
 ]
 
 def _generate_with_retry(contents, config: types.GenerateContentConfig, max_retries: int = 3):
@@ -63,7 +65,9 @@ def run_budget_agent(user_message: str) -> str:
       - Call `get_budget_status` whenever the user asks about totals, remaining budget, or category summaries. Never compute budget totals mentally when SQL can return exact figures.
       - Call `semantic_search_expenses` for thematic or fuzzy lookups across past expenses.
       - Format currency values clearly (e.g., $42.50).
-      - If the user asks for advice or recommendations, provide general guidance without making financial decisions for them."""
+      - If the user asks for advice or recommendations, provide general guidance without making financial decisions for them.
+      - If the user asks for a budget limit, call `set_budget_limit` to set or update the monthly limit for a category.
+      - When logging in an expense, pass monthly_budget only if the user specify it, otherwise leave it unset so the existing limits are preserved."""
 
     response = _generate_with_retry(
         contents=user_message,

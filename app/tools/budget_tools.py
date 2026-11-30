@@ -5,12 +5,44 @@ from app.db import get_connection, tx_collection
 from app.embeddings import get_embedding
 from app.schemas import ExpenseExtraction
 
+DEFAULT_MONTHLY_LIMIT = 500.00  # Default monthly limit for new categories
+
+def set_budget_limit(category: str, monthly_limit: float) -> dict:
+    """Set or update the monthly budget limit for a specific category.
+
+    Args:
+        category: Budget category name (e.g., 'Groceries', 'Dining').
+        monthly_limit: Positive dollar amount for the monthly limit.
+
+    Returns:
+        Dictionary with the updated budget status.
+    """
+    if monthly_limit <= 0:
+        raise ValueError("Monthly limit must be greater than 0.")
+
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "INSERT INTO budgets (category, monthly_limit) VALUES (%s, %s) ON DUPLICATE KEY UPDATE monthly_limit = %s",
+            (category, monthly_limit, monthly_limit)
+        )
+        conn.commit()
+        return f"Budget limit for category '{category}' set to ${monthly_limit:.2f}."
+    except OperationalError:
+        conn.rollback()
+        raise OperationalError("Failed to set budget limit.")
+    finally:
+        cursor.close()
+        conn.close()
+
 def log_transaction(
         amount: float,
         category: str,
         merchant: str,
         description: str,
         transaction_date: str,
+        monthly_limit: float | None = None
     ) -> dict:
     """Log a new expense into MySQL and index its description in ChromaDB.
 
@@ -25,16 +57,18 @@ def log_transaction(
         Dictionary with the created transaction ID, logged fields, and updated
         monthly spend vs. budget limit for the category.
     """
-    print(
-        f"[TOOL CALL] log_transaction: amount={amount}, category={category}, "
-        f"merchant={merchant}, date={transaction_date}"
-    )
+    if amount <= 0:
+        raise ValueError("Amount must be greater than 0.")
+    if monthly_limit <= 0:
+        raise ValueError("Monthly limit must be greater than 0.")
+    
     validated = ExpenseExtraction(
         amount=amount,
         category=category.strip(),
         merchant=merchant.strip(),
         description=description.strip(),
-        date=transaction_date.strip(),
+        transaction_date=transaction_date.strip(),
+        monthly_limit=monthly_limit
     )
 
     embedding = get_embedding(f"{validated.merchant} | {validated.category}| {validated.description}")
@@ -42,12 +76,16 @@ def log_transaction(
     conn = get_connection()
     try:
         cursor = conn.cursor(dictionary=True)
-
-        # Make sure the category exists in 'budgets' so the foreign key constraint passes
-        cursor.execute(
-            "INSERT IGNORE INTO budgets (category, monthly_limit) VALUES (%s, %s)",
-            (validated.category, 500.00),
-        )
+        if validated.monthly_limit is not None:
+            cursor.execute(
+                "INSERT INTO budgets (category, monthly_limit) VALUES (%s, %s) ON DUPLICATE KEY UPDATE monthly_limit = %s",
+                (validated.category, validated.monthly_limit, validated.monthly_limit)
+            )
+        else:
+            cursor.execute(
+                "INSERT IGNORE INTO budgets (category, monthly_limit) VALUES (%s, %s)",
+                (validated.category, DEFAULT_MONTHLY_LIMIT)
+            )
 
         cursor.execute(
             """
@@ -126,7 +164,7 @@ def log_transaction(
     }
 
 def get_budget_status(category: str | None = None, month: str | None = None) -> dict:
-    """Query MySQL for exact monthly spending, budget limits, and remaining balance.
+    """Search for exact monthly spending, budget limits, and remaining balance.
 
     Args:
         category: Optional category filter (e.g., 'Groceries', 'Dining').
@@ -189,6 +227,8 @@ def semantic_search_expenses(query: str, top_k: int = 5) -> dict:
     """
     clamped_top_k = max(1, min(top_k, 20))  # Clamp top_k to [1, 20]
     embedding = get_embedding(query)
+    # Compare the query embedding (vectors) with the ChromaDB collection 
+    # to find the most similar transactions, and return their IDs in order of similarity.
     results = tx_collection.query(
         query_embeddings=[embedding],
         n_results=clamped_top_k
