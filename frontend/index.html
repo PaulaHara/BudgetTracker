@@ -179,26 +179,43 @@
         const res = await fetch(`${API_BASE}/api/budgets`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
-        const items = Array.isArray(data) ? data : (data.budgets || []);
+        const items = Array.isArray(data) ? data : (data.categories || []);
         if (!items.length) {
-          budgetList.innerHTML = `<span class="muted">No budget categories found.</span>`;
+          budgetList.textContent = "";
+          const emptyMessage = document.createElement("span");
+          emptyMessage.className = "muted";
+          emptyMessage.textContent = "No budgets found.";
+
+          budgetList.appendChild(emptyMessage);
           return;
         }
-        budgetList.innerHTML = items.map(b => {
-          const category = b.category ?? "Category";
-          const spent = Number(b.spent ?? b.total_spent ?? 0).toFixed(2);
-          const limit = Number(b.monthly_limit ?? b.limit ?? b.budget_limit ?? 0).toFixed(2);
-          return `
-            <div class="budget-item">
-              <div>
-                <strong>${category}</strong>
-                <div class="muted">$${spent} spent of $${limit}</div>
-              </div>
-            </div>
-          `;
-        }).join("");
+        budgetList.textContent = "";
+
+        items.forEach(element => {
+          const category = element.category ?? "Category";
+          const spent = Number(element.month_spent ?? element.spent ?? element.total_spent ?? 0).toFixed(2);
+          const limit = Number(element.monthly_limit ?? element.limit ?? element.budget_limit ?? 0).toFixed(2);
+          const budget = document.createElement("div");
+          const wrapper = document.createElement("div");
+          const title = document.createElement("strong");
+          const spentInfo = document.createElement("div");
+          
+          budget.className = "budget-item";
+          title.textContent = category;
+          spentInfo.className = "muted";
+          spentInfo.textContent = `$${spent} spent of $${limit}`;
+          
+          budget.appendChild(wrapper);
+          wrapper.appendChild(title);
+          wrapper.appendChild(spentInfo);
+
+          budgetList.appendChild(budget);
+        });
       } catch (err) {
-        budgetList.innerHTML = `<span class="muted">Could not load budgets (${err.message}).</span>`;
+        const errorMessage = document.createElement("span");
+        errorMessage.className = "muted";
+        errorMessage.textContent = `Could not load budgets (${err.message}).`;
+        budgetList.appendChild(errorMessage);
       }
     }
 

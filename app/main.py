@@ -1,16 +1,55 @@
+import asyncio
+import logging
+from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from app.agent import extract_expense_from_text, run_budget_agent
 from app.schemas import ChatRequest, ChatResponse, ExtractAndLogRequest
-from app.tools.budget_tools import get_budget_status, log_transaction, set_budget_limit
+from app.tools.budget_tools import (
+    get_budget_status,
+    log_transaction,
+    reindex_pending_transactions,
+    set_budget_limit,
+)
 from pathlib import Path
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
 
-app = FastAPI(title="Agentic AI Budget Tracker API", version="0.1.0")
+logger = logging.getLogger(__name__)
+
+
+async def _recover_pending_indexes() -> None:
+    while True:
+        try:
+            indexed_count = await asyncio.to_thread(reindex_pending_transactions)
+            if indexed_count:
+                logger.info("Reindexed %s pending transaction(s).", indexed_count)
+        except Exception:
+            logger.exception("Could not check for pending Chroma indexes.")
+        await asyncio.sleep(60)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    recovery_task = asyncio.create_task(_recover_pending_indexes())
+    try:
+        yield
+    finally:
+        recovery_task.cancel()
+        try:
+            await recovery_task
+        except asyncio.CancelledError:
+            pass
+
+
+app = FastAPI(
+    title="Agentic AI Budget Tracker API",
+    version="0.1.0",
+    lifespan=lifespan,
+)
 
 # Allow your local React/TypeScript dev server to call the API
 app.add_middleware(
@@ -43,13 +82,14 @@ def health_check():
 @app.post("/api/extract-and-log")
 def extract_and_log(payload: ExtractAndLogRequest):
     try:
-        extracted = extract_expense_from_text(payload.text)
+        extracted = extract_expense_from_text(payload.user_input)
         logged = log_transaction(
             amount=extracted.amount,
             category=extracted.category,
             merchant=extracted.merchant,
             description=extracted.description,
-            transaction_date=extracted.date,
+            transaction_date=extracted.transaction_date,
+            monthly_limit=extracted.monthly_limit
         )
         return {"extracted": extracted.model_dump(), "result": logged}
     except Exception as exc:
