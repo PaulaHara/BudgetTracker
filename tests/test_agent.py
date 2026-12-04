@@ -5,6 +5,7 @@ import pytest
 from google.genai import types
 
 import app.agent as agent
+from app.observability import metrics
 from app.schemas import ExpenseExtraction
 
 
@@ -111,6 +112,7 @@ def test_send_chat_message_falls_back_after_service_unavailable(monkeypatch):
     client.chats.create.side_effect = [primary_chat, fallback_chat]
     monkeypatch.setattr(agent, "get_genai_client", lambda: client)
     monkeypatch.setattr(agent.time, "sleep", lambda _: None)
+    fallbacks_before = metrics.snapshot()["counters"].get("model_fallbacks_total", 0)
 
     response = agent._send_chat_message_with_retry(
         "What's my balance?",
@@ -122,3 +124,22 @@ def test_send_chat_message_falls_back_after_service_unavailable(monkeypatch):
     assert [
         call.kwargs["model"] for call in client.chats.create.call_args_list
     ] == [agent.PRIMARY_MODEL, agent.FALLBACK_MODEL]
+    assert (
+        metrics.snapshot()["counters"]["model_fallbacks_total"]
+        == fallbacks_before + 1
+    )
+
+
+def test_instrumented_tool_preserves_name_and_tracks_latency():
+    def sample_tool(value: int) -> int:
+        return value + 1
+
+    calls_before = metrics.snapshot()["counters"].get("tool_call_attempts_total", 0)
+    wrapped_tool = agent._instrument_tool(sample_tool)
+
+    assert wrapped_tool.__name__ == sample_tool.__name__
+    assert wrapped_tool(4) == 5
+    assert (
+        metrics.snapshot()["counters"]["tool_call_attempts_total"]
+        == calls_before + 1
+    )

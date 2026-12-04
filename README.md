@@ -5,6 +5,60 @@ BudgetTracker explores how to build Python APIs and AI agents for personal finan
 It uses Gemini to turn natural-language expense descriptions into structured transaction details, stores transactions and budgets in MySQL, and uses ChromaDB to find past expenses by meaning rather than exact keywords. 
 It also includes tools for checking spending against category budgets.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    User[User] --> Browser[Browser UI]
+
+    subgraph Compose[Docker Compose]
+        subgraph App[FastAPI app container]
+            API["FastAPI routes<br/>/, /api/*, /metrics"]
+            Agent["Budget agent<br/>model retry and fallback"]
+            Extract["Expense extraction"]
+            Tools["Budget tools"]
+            Embed["Embedding helper"]
+            Chroma[("ChromaDB<br/>persistent vector collection")]
+            Recovery["Background index recovery"]
+            Telemetry["Structured JSON logs<br/>in-memory metrics"]
+
+            API -->|/api/agent/chat| Agent
+            API -->|/api/extract-and-log| Extract
+            API -->|budget routes| Tools
+            API -->|GET /metrics| Telemetry
+            Agent -->|chat request| Gemini
+            Gemini -->|automatic tool calls| Tools
+            Extract -->|structured extraction| Gemini
+            Extract -->|save transaction| Tools
+            Tools -->|SQL read and write| MySQL
+            Tools -->|generate embeddings| Embed
+            Embed -->|embedding API requests| Gemini
+            Tools -->|upsert or query vectors| Chroma
+            Chroma -->|matching transaction IDs| Tools
+            Recovery -->|find pending rows| MySQL
+            Recovery -->|retry indexing| Chroma
+            Agent -.->|latency, tokens, fallbacks| Telemetry
+            Tools -.->|latency and SQL outcomes| Telemetry
+            Embed -.->|latency and token usage| Telemetry
+        end
+
+        subgraph Database[MySQL container]
+            MySQL[(budget_tracker<br/>budgets and transactions)]
+        end
+
+        MysqlVolume[(mysql_data volume)] --- MySQL
+        ChromaVolume[(chroma_data volume)] --- Chroma
+    end
+
+    Browser <-->|HTTP on port 8000| API
+    DbClient[Local DB client] -->|localhost:3307 to container:3306| MySQL
+    Gemini[Gemini API]
+```
+
+Solid arrows show request and data flow; dashed arrows show telemetry. The app
+connects to MySQL over Docker's internal network. ChromaDB runs in the app
+container and persists its data in the `chroma_data` volume.
+
 ## Initial MySQL setup
 
 For a new development database, run [`database/setup.sql`](database/setup.sql)
@@ -91,3 +145,19 @@ and survive container restarts.
 Stop the containers with `Ctrl+C`, or run `docker compose down` in another
 PowerShell window. This stops and removes the containers but preserves the
 database and Chroma volumes.
+
+## Observability
+
+The app writes structured JSON events for model and tool-call latency, available
+Gemini token usage, model fallback triggers, and SQL commit/rollback outcomes.
+With Docker, view the events using:
+
+```powershell
+docker compose logs -f app
+```
+
+`GET /metrics` returns an aggregate JSON snapshot of counters, latency
+summaries, and token totals. These metrics are held in process memory, so they
+reset when the app restarts and are not shared across multiple app replicas.
+The endpoint is intended for local development; restrict access or add
+authentication before exposing it in a production deployment.

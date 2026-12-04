@@ -9,6 +9,7 @@ from chromadb.errors import InternalError, RateLimitError
 
 from app.db import get_connection, tx_collection
 from app.embeddings import get_embedding
+from app.observability import record_sql_outcome
 from app.schemas import ExpenseExtraction
 
 DEFAULT_MONTHLY_LIMIT = 500.00  # Default monthly limit for new categories
@@ -34,10 +35,10 @@ def set_budget_limit(category: str, monthly_limit: float) -> str:
             "INSERT INTO budgets (category, monthly_limit) VALUES (%s, %s) ON DUPLICATE KEY UPDATE monthly_limit = %s",
             (category, monthly_limit, monthly_limit)
         )
-        conn.commit()
+        record_sql_outcome(conn, "set_budget_limit", "commit")
         return f"Budget limit for category '{category}' set to ${monthly_limit:.2f}."
     except Exception:
-        conn.rollback()
+        record_sql_outcome(conn, "set_budget_limit", "rollback")
         raise
     finally:
         cursor.close()
@@ -133,7 +134,7 @@ def log_transaction(
             ),
         )
         budget_row = cursor.fetchone()
-        conn.commit()
+        record_sql_outcome(conn, "log_transaction", "commit")
 
         try:
             upsert_chroma_db_bounded_retry(
@@ -145,14 +146,14 @@ def log_transaction(
             )
             chroma_indexed = True
         except Exception:
-            conn.rollback()
+            record_sql_outcome(conn, "log_transaction_indexing", "rollback")
             logger.exception(
                 "Transaction %s was saved, but Chroma indexing is pending.",
                 tx_id,
             )
         
     except Exception:
-        conn.rollback()
+        record_sql_outcome(conn, "log_transaction", "rollback")
         raise
     finally:
         cursor.close()
@@ -273,7 +274,7 @@ def update_log_transaction(
             ),
         )
         budget_row = cursor.fetchone()
-        conn.commit()
+        record_sql_outcome(conn, "update_log_transaction", "commit")
 
         try:
             upsert_chroma_db_bounded_retry(
@@ -285,14 +286,14 @@ def update_log_transaction(
             )
             chroma_indexed = True
         except Exception:
-            conn.rollback()
+            record_sql_outcome(conn, "update_log_transaction_indexing", "rollback")
             logger.exception(
                 "Transaction %s was saved, but Chroma indexing is pending.",
                 transaction_id,
             )
         
     except Exception:
-        conn.rollback()
+        record_sql_outcome(conn, "update_log_transaction", "rollback")
         raise
     finally:
         cursor.close()
@@ -350,7 +351,7 @@ def upsert_chroma_db_bounded_retry(
         "UPDATE transactions SET chroma_indexed = %s WHERE id = %s",
         (True, tx_id),
     )
-    conn.commit()
+    record_sql_outcome(conn, "mark_chroma_indexed", "commit")
 
 
 def reindex_pending_transactions(batch_size: int = 50) -> int:
@@ -404,7 +405,11 @@ def reindex_pending_transactions(batch_size: int = 50) -> int:
                             "UPDATE transactions SET embedding = %s WHERE id = %s",
                             (json.dumps(embedding), row["id"]),
                         )
-                        conn.commit()
+                        record_sql_outcome(
+                            conn,
+                            "refresh_transaction_embedding",
+                            "commit",
+                        )
 
                     validated = ExpenseExtraction(
                         amount=float(row["amount"]),
@@ -422,7 +427,11 @@ def reindex_pending_transactions(batch_size: int = 50) -> int:
                     )
                     indexed_count += 1
                 except Exception:
-                    conn.rollback()
+                    record_sql_outcome(
+                        conn,
+                        "reindex_pending_transaction",
+                        "rollback",
+                    )
                     logger.exception(
                         "Could not reindex pending transaction %s.",
                         row["id"],
@@ -469,7 +478,7 @@ def get_budget_status(category: str | None = None, month: str | None = None) -> 
         cursor.execute(sql, tuple(paramas))
         rows = cursor.fetchall()
     except Exception:
-        conn.rollback()
+        record_sql_outcome(conn, "get_budget_status", "rollback")
         raise
     finally:
         cursor.close()
@@ -526,7 +535,7 @@ def semantic_search_expenses(query: str, top_k: int = 5) -> dict:
         )
         transactions = cursor.fetchall()
     except Exception:
-        conn.rollback()
+        record_sql_outcome(conn, "semantic_search_expenses", "rollback")
         raise
     finally:
         cursor.close()
