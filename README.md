@@ -26,3 +26,68 @@ If immediate indexing fails, the request still reports the saved transaction
 with `indexing_status` set to `pending`; do not submit the expense again while
 the recovery loop retries it. If a pending row has no valid saved embedding,
 the recovery loop regenerates and saves one before indexing it.
+
+## Run locally without Docker
+
+Install Python 3.13 and MySQL Server, and make sure the MySQL service is
+running. From PowerShell at the project root, create the database tables:
+
+```powershell
+Get-Content .\database\setup.sql | mysql -u root -p
+```
+
+Create a virtual environment, install the dependencies, and configure the
+application:
+
+```powershell
+py -3.13 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+```
+
+Edit `.env`: set `GEMINI_API_KEY` to your Gemini API key and `MYSQL_PASSWORD`
+to the password for your local MySQL `root` user. The app defaults to MySQL at
+`localhost:3306`, database `budget_tracker`, using the `root` user. If your
+local MySQL setup uses different connection details, set `MYSQL_HOST`,
+`MYSQL_PORT`, `MYSQL_USER`, and `MYSQL_DATABASE` in `.env` as well.
+
+Start the API and frontend:
+
+```powershell
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+Open [http://localhost:8000](http://localhost:8000) or
+[http://localhost:8000/docs](http://localhost:8000/docs). Stop the local
+server with `Ctrl+C`. MySQL and ChromaDB data are stored on your computer;
+running without Docker does not use the Docker `mysql_data` volume.
+
+## Run with Docker
+
+Install and start Docker Desktop, then open PowerShell in the project folder.
+If you do not already have a `.env` file, create one and add:
+
+ - GEMINI_API_KEY=replace_with_your_Gemini_API_key
+ - MYSQL_PASSWORD=change_this_local_password
+
+Set `GEMINI_API_KEY` to your Gemini API key and
+`MYSQL_PASSWORD` to a local development password. 
+
+If `.env` already exists, add or update those two values without overwriting your existing key.
+
+Build and start the API and MySQL database:
+
+```powershell
+docker compose up --build
+```
+
+Open [http://localhost:8000](http://localhost:8000) for the app or
+[http://localhost:8000/docs](http://localhost:8000/docs) for the API docs.
+The first startup initializes the `budget_tracker` schema from
+`database/setup.sql`. MySQL data and Chroma data are stored in Docker volumes
+and survive container restarts.
+
+Stop the containers with `Ctrl+C`, or run `docker compose down` in another
+PowerShell window. This stops and removes the containers but preserves the
+database and Chroma volumes.
