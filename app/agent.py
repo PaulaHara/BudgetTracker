@@ -1,11 +1,18 @@
 import time
 from collections.abc import Callable
 from datetime import date
-from typing import TypeVar
+from functools import wraps
+from typing import Any, TypeVar
 
 from google.genai import types
 from google.genai.errors import APIError
 from app.embeddings import get_genai_client
+from app.observability import (
+    instrument_call,
+    log_event,
+    metrics,
+    record_model_token_usage,
+)
 from app.schemas import ExpenseExtraction
 from app.tools.budget_tools import (
     get_budget_status,
@@ -19,12 +26,27 @@ PRIMARY_MODEL = "gemini-3.5-flash-lite"
 FALLBACK_MODEL = "gemini-3.8-flash"
 ResponseT = TypeVar("ResponseT")
 
+def _instrument_tool(tool: Callable[..., ResponseT]) -> Callable[..., ResponseT]:
+    @wraps(tool)
+    def invoke(*args: Any, **kwargs: Any) -> ResponseT:
+        return instrument_call(
+            "tool_call",
+            lambda: tool(*args, **kwargs),
+            tool=tool.__name__,
+        )
+
+    return invoke
+
+
 BUDGET_TOOLS = [
-    log_transaction,
-    update_log_transaction,
-    get_budget_status,
-    semantic_search_expenses,
-    set_budget_limit,
+    _instrument_tool(tool)
+    for tool in (
+        log_transaction,
+        update_log_transaction,
+        get_budget_status,
+        semantic_search_expenses,
+        set_budget_limit,
+    )
 ]
 
 
@@ -40,7 +62,14 @@ def _with_model_retry(
     for model_name in models:
         for attempt in range(max_retries):
             try:
-                return request(model_name)
+                response = instrument_call(
+                    "model_call",
+                    lambda: request(model_name),
+                    model=model_name,
+                    attempt=attempt + 1,
+                )
+                record_model_token_usage(response, model_name)
+                return response
             except APIError as exc:
                 if exc.code != 503:
                     raise
@@ -49,6 +78,14 @@ def _with_model_retry(
                     continue
                 if model_name == FALLBACK_MODEL:
                     raise
+                metrics.increment("model_fallbacks_total")
+                log_event(
+                    "model_fallback",
+                    from_model=model_name,
+                    to_model=FALLBACK_MODEL,
+                    trigger="http_503",
+                    failed_attempts=max_retries,
+                )
                 break
 
     raise RuntimeError("No model request was made.")

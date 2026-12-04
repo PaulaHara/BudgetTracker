@@ -6,6 +6,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from app.agent import extract_expense_from_text, run_budget_agent
 from app.schemas import ChatRequest, ChatResponse, ExtractAndLogRequest
+from app.observability import metrics
 from app.tools.budget_tools import (
     get_budget_status,
     log_transaction,
@@ -77,6 +78,11 @@ def serve_frontend():
 @app.get("/health")
 def health_check():
     return {"status": "ok"}
+
+
+@app.get("/metrics")
+def metrics_endpoint():
+    return metrics.snapshot()
 
 
 @app.post("/api/extract-and-log")
